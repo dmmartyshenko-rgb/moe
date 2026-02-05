@@ -10,6 +10,7 @@ Telegram webhook bot that drafts empathetic replies in your voice. Uses Groq for
 ## Commands
 - `/help` - usage examples
 - `/clients` - list available profiles
+- `/emotion` - reply + emotion insights (heuristic)
 
 ## Usage format
 - With profile:
@@ -18,6 +19,8 @@ Telegram webhook bot that drafts empathetic replies in your voice. Uses Groq for
 - Without profile:
   - `/new Текст сообщения`
   - `/noprof Текст сообщения`
+- With emotion insights:
+  - `/emotion Текст сообщения`
 
 ## Environment variables (Vercel)
 - `TELEGRAM_BOT_TOKEN`

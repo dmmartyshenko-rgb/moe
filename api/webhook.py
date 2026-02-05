@@ -50,6 +50,10 @@ def _parse_client_tag(text: str, profiles: dict) -> tuple[str | None, str]:
             remainder = " ".join(first_line.split()[1:]).strip()
             body = remainder if remainder else "\n".join(lines[1:]).strip()
             return None, body
+        if token in ("emotion", "emo"):
+            remainder = " ".join(first_line.split()[1:]).strip()
+            body = remainder if remainder else "\n".join(lines[1:]).strip()
+            return "__emotion__", body
         if token in profiles:
             remainder = " ".join(first_line.split()[1:]).strip()
             body = remainder if remainder else "\n".join(lines[1:]).strip()
@@ -63,6 +67,31 @@ def _parse_client_tag(text: str, profiles: dict) -> tuple[str | None, str]:
             return token, body
 
     return None, raw
+
+
+def _extract_emotion_insights(text: str) -> str:
+    if not text:
+        return ""
+    lowered = text.lower()
+    signals = {
+        "тревога": ["тревог", "страх", "боюс", "паник", "пережива", "напряж"],
+        "грусть": ["груст", "тос", "пуст", "одиноч", "слез", "печал"],
+        "злость": ["злю", "раздраж", "бесит", "ярост", "гнев"],
+        "усталость": ["устал", "выгор", "нет сил", "изнемож"],
+        "надежда": ["наде", "получит", "верю", "хочу"],
+        "радость": ["рад", "счаст", "вдохнов", "доволен"],
+    }
+    scores = {}
+    for label, keys in signals.items():
+        scores[label] = sum(1 for k in keys if k in lowered)
+
+    total = sum(scores.values())
+    if total == 0:
+        return "Эмоциональные маркеры не выделены."
+
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    top = [f"{label}: {count}" for label, count in ranked if count > 0][:3]
+    return "Выделены маркеры: " + ", ".join(top)
 
 
 def _build_prompt(message_text: str, profile: dict | None, style_examples: str) -> list[dict]:
@@ -148,7 +177,7 @@ def _send_telegram(chat_id: int, text: str) -> None:
     urllib.request.urlopen(req, timeout=20)
 
 
-def _format_reply(parsed: dict, profile_name: str | None) -> str:
+def _format_reply(parsed: dict, profile_name: str | None, emotion_insights: str = "") -> str:
     reply_a = parsed.get("reply_a", "").strip()
     reply_b = parsed.get("reply_b", "").strip()
     insights = parsed.get("insights", "").strip()
@@ -166,6 +195,8 @@ def _format_reply(parsed: dict, profile_name: str | None) -> str:
     ]
     if insights:
         parts.extend(["", "Инсайты:", insights])
+    if emotion_insights:
+        parts.extend(["", "Эмоции:", emotion_insights])
     return "\n".join(parts)[:3800]
 
 
@@ -216,6 +247,7 @@ class handler(BaseHTTPRequestHandler):
                 "/anna Привет, мне сейчас тяжело...\n"
                 "/mark\nТекст сообщения\n\n"
                 "Без профиля: /new или /noprof\n"
+                "Режим эмоций: /emotion Текст сообщения\n"
                 "Список профилей: /clients"
             )
             _send_telegram(chat_id, help_text)
@@ -237,7 +269,8 @@ class handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        profile = profiles.get(profile_key) if profile_key else None
+        include_emotions = profile_key == "__emotion__"
+        profile = profiles.get(profile_key) if profile_key and not include_emotions else None
         style_examples = _load_style_examples()
         messages = _build_prompt(message_text, profile, style_examples)
 
@@ -246,7 +279,12 @@ class handler(BaseHTTPRequestHandler):
             content = response["choices"][0]["message"]["content"]
             try:
                 parsed = json.loads(content)
-                reply = _format_reply(parsed, profile.get("display_name") if profile else None)
+                emotion_insights = _extract_emotion_insights(message_text) if include_emotions else ""
+                reply = _format_reply(
+                    parsed,
+                    profile.get("display_name") if profile else None,
+                    emotion_insights
+                )
             except Exception:
                 reply = content[:3800]
             _send_telegram(chat_id, reply)
