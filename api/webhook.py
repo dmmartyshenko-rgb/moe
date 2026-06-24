@@ -5,6 +5,7 @@ import json
 import os
 import urllib.request
 from http.server import BaseHTTPRequestHandler
+from typing import Optional
 
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -34,7 +35,7 @@ def _load_style_examples() -> str:
         return ""
 
 
-def _parse_client_tag(text: str, profiles: dict) -> tuple[str | None, str]:
+def _parse_client_tag(text: str, profiles: dict) -> tuple:
     if not text:
         return None, ""
     raw = text.strip()
@@ -94,7 +95,7 @@ def _extract_emotion_insights(text: str) -> str:
     return "Выделены маркеры: " + ", ".join(top)
 
 
-def _build_prompt(message_text: str, profile: dict | None, style_examples: str) -> list[dict]:
+def _build_prompt(message_text: str, profile: Optional[dict], style_examples: str) -> list:
     owner_name = os.getenv("OWNER_NAME", "Автор")
     tone_hint = os.getenv("DEFAULT_TONE", "мягкий, эмпатичный, без резких советов")
     style_block = style_examples.strip()
@@ -133,7 +134,7 @@ def _build_prompt(message_text: str, profile: dict | None, style_examples: str) 
     ]
 
 
-def _call_groq(messages: list[dict]) -> dict:
+def _call_groq(messages: list) -> dict:
     api_key = os.getenv("GROQ_API_KEY", "")
     model = os.getenv("GROQ_MODEL", "llama3-70b-8192")
     payload = {
@@ -174,10 +175,13 @@ def _send_telegram(chat_id: int, text: str) -> None:
         headers={"Content-Type": "application/json"},
         method="POST"
     )
-    urllib.request.urlopen(req, timeout=20)
+    try:
+        urllib.request.urlopen(req, timeout=20)
+    except Exception:
+        pass
 
 
-def _format_reply(parsed: dict, profile_name: str | None, emotion_insights: str = "") -> str:
+def _format_reply(parsed: dict, profile_name: Optional[str], emotion_insights: str = "") -> str:
     reply_a = parsed.get("reply_a", "").strip()
     reply_b = parsed.get("reply_b", "").strip()
     insights = parsed.get("insights", "").strip()
@@ -208,6 +212,14 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps({"status": "ok"}).encode())
 
     def do_POST(self):
+        webhook_secret = os.getenv("WEBHOOK_SECRET", "")
+        if webhook_secret:
+            provided = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+            if provided != webhook_secret:
+                self.send_response(403)
+                self.end_headers()
+                return
+
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
 
